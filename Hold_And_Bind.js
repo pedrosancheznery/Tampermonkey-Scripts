@@ -1,11 +1,13 @@
 // ==UserScript==
 // @name         Hold and Bind
 // @namespace    HOU3
-// @version      1.0.6
+// @version      1.0.7
 // @description  Enter warehouse and scannable IDs for Pack & Hold
 // @author       Pedro Sanchez (pefsanch)
 // @match        https://frost-prod-jlb-iad.iad.proxy.amazon.com/packnhold/create*
 // @match        https://frost-prod.na.aftx.amazonoperations.app/packnhold/create*
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=amazon.com
 // @run-at       document-end
 // ==/UserScript==
@@ -13,6 +15,7 @@
 (function() {
     'use strict';
 
+    const tableStorageKey = 'holdAndBindToteRows';
     const panel = document.createElement('form');
     panel.id = 'hold-and-bind-id-form';
     panel.style.cssText = [
@@ -23,7 +26,9 @@
         'display:flex',
         'flex-direction:column',
         'gap:8px',
-        'width:220px',
+        'width:260px',
+        'max-height:80vh',
+        'overflow-y:auto',
         'padding:12px',
         'background:#f9f9f9',
         'border:1px solid #ccc',
@@ -47,7 +52,7 @@
         return input;
     }
 
-    addTextField('hold-and-bind-warehouse-id', 'Warehouse ID');
+    const warehouseIdInput = addTextField('hold-and-bind-warehouse-id', 'Warehouse ID');
     const scannableIdInput = addTextField('hold-and-bind-scannable-id', 'Scannable ID');
 
     const submitButton = document.createElement('button');
@@ -60,6 +65,56 @@
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
     panel.appendChild(status);
+
+    const tableHeading = document.createElement('strong');
+    tableHeading.textContent = 'Tote History';
+    panel.appendChild(tableHeading);
+
+    const table = document.createElement('table');
+    table.style.cssText = 'width:100%;border-collapse:collapse;font-size:12px';
+    const header = document.createElement('thead');
+    const headerRow = document.createElement('tr');
+    ['Tote ID', 'Warehouse ID', 'Bind Status'].forEach(text => {
+        const cell = document.createElement('th');
+        cell.textContent = text;
+        cell.style.cssText = 'padding:4px;border:1px solid #ccc;text-align:left';
+        headerRow.appendChild(cell);
+    });
+    header.appendChild(headerRow);
+    table.appendChild(header);
+    const tableBody = document.createElement('tbody');
+    table.appendChild(tableBody);
+    panel.appendChild(table);
+
+    function readRows() {
+        const rows = GM_getValue(tableStorageKey, []);
+        return Array.isArray(rows) ? rows : [];
+    }
+
+    function renderRows() {
+        tableBody.replaceChildren();
+        readRows().forEach(({ toteId, warehouseId, bindStatus }) => {
+            const row = document.createElement('tr');
+            [toteId, warehouseId || '—', bindStatus || 'Not attempted'].forEach(text => {
+                const cell = document.createElement('td');
+                cell.textContent = text;
+                cell.style.cssText = 'padding:4px;border:1px solid #ccc;overflow-wrap:anywhere';
+                row.appendChild(cell);
+            });
+            tableBody.appendChild(row);
+        });
+    }
+
+    const clearButton = document.createElement('button');
+    clearButton.type = 'button';
+    clearButton.textContent = 'Clear';
+    clearButton.style.cssText = 'padding:7px;cursor:pointer';
+    clearButton.addEventListener('click', () => {
+        GM_setValue(tableStorageKey, []);
+        renderRows();
+        status.textContent = 'Tote history cleared.';
+    });
+    panel.appendChild(clearButton);
 
     panel.addEventListener('submit', event => {
         event.preventDefault();
@@ -76,6 +131,12 @@
             return;
         }
 
+        const pageForm = document.getElementById('submitPnHForm');
+        if (!pageForm) {
+            status.textContent = 'Could not find the Pack & Hold form.';
+            return;
+        }
+
         const valueSetter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), 'value')?.set;
         if (valueSetter) {
             valueSetter.call(target, scannableId);
@@ -83,11 +144,14 @@
             target.value = scannableId;
         }
 
-        const pageForm = document.getElementById('submitPnHForm');
-        if (!pageForm) {
-            status.textContent = 'Could not find the Pack & Hold form.';
-            return;
-        }
+        const rows = readRows();
+        rows.push({
+            toteId: scannableId,
+            warehouseId: warehouseIdInput.value.trim(),
+            bindStatus: 'Not attempted'
+        });
+        GM_setValue(tableStorageKey, rows);
+        renderRows();
 
         if (typeof window.$ === 'function') {
             window.$(pageForm).submit();
@@ -103,4 +167,5 @@
     });
 
     document.body.appendChild(panel);
+    renderRows();
 })();
