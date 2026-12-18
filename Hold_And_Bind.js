@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         Hold and Bind
 // @namespace    HOU3
-// @version      1.0.7
+// @version      1.0.8
 // @description  Enter warehouse and scannable IDs for Pack & Hold
 // @author       Pedro Sanchez (pefsanch)
 // @match        https://frost-prod-jlb-iad.iad.proxy.amazon.com/packnhold/create*
 // @match        https://frost-prod.na.aftx.amazonoperations.app/packnhold/create*
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_deleteValue
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=amazon.com
 // @run-at       document-end
 // ==/UserScript==
@@ -16,6 +17,8 @@
     'use strict';
 
     const tableStorageKey = 'holdAndBindToteRows';
+    const pendingStorageKey = 'holdAndBindPendingSubmission';
+    const emptyToteMessage = 'Could not submit PnH request because : Null / Empty list of Items for Container Id';
     const panel = document.createElement('form');
     panel.id = 'hold-and-bind-id-form';
     panel.style.cssText = [
@@ -105,12 +108,49 @@
         });
     }
 
+    function readMessage(id) {
+        return document.getElementById(id)?.textContent.trim() || '';
+    }
+
+    function resolvePendingSubmission() {
+        const pending = GM_getValue(pendingStorageKey, null);
+        if (!pending) return;
+
+        const errorMessage = readMessage('errorMessage');
+        const successMessage = readMessage('successMessage');
+        const newError = errorMessage && errorMessage !== pending.baselineError;
+        const newSuccess = successMessage && successMessage !== pending.baselineSuccess;
+        if (!newError && !newSuccess) return;
+
+        let bindStatus;
+        if (newError && errorMessage.includes(emptyToteMessage)) {
+            bindStatus = 'Skipped — empty tote';
+        } else if (newError) {
+            bindStatus = 'Pack & Hold failed';
+        } else {
+            bindStatus = 'Ready to bind';
+        }
+
+        const rows = readRows();
+        const row = rows.find(item => item.id === pending.rowId);
+        if (row) {
+            row.bindStatus = bindStatus;
+            GM_setValue(tableStorageKey, rows);
+            renderRows();
+        }
+        GM_deleteValue(pendingStorageKey);
+        status.textContent = bindStatus === 'Skipped — empty tote'
+            ? 'Empty tote detected; binding skipped.'
+            : bindStatus;
+    }
+
     const clearButton = document.createElement('button');
     clearButton.type = 'button';
     clearButton.textContent = 'Clear';
     clearButton.style.cssText = 'padding:7px;cursor:pointer';
     clearButton.addEventListener('click', () => {
         GM_setValue(tableStorageKey, []);
+        GM_deleteValue(pendingStorageKey);
         renderRows();
         status.textContent = 'Tote history cleared.';
     });
@@ -145,12 +185,19 @@
         }
 
         const rows = readRows();
+        const rowId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         rows.push({
+            id: rowId,
             toteId: scannableId,
             warehouseId: warehouseIdInput.value.trim(),
-            bindStatus: 'Not attempted'
+            bindStatus: 'Waiting for Pack & Hold result'
         });
         GM_setValue(tableStorageKey, rows);
+        GM_setValue(pendingStorageKey, {
+            rowId,
+            baselineError: readMessage('errorMessage'),
+            baselineSuccess: readMessage('successMessage')
+        });
         renderRows();
 
         if (typeof window.$ === 'function') {
@@ -168,4 +215,8 @@
 
     document.body.appendChild(panel);
     renderRows();
+
+    const messageObserver = new MutationObserver(resolvePendingSubmission);
+    messageObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+    resolvePendingSubmission();
 })();
