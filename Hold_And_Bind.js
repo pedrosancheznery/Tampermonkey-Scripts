@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Hold and Bind
 // @namespace    HOU3
-// @version      1.0.2
+// @version      1.0.3
 // @description  Enter warehouse and scannable IDs for Pack & Hold
 // @author       Pedro Sanchez (pefsanch)
 // @match        https://frost-prod-jlb-iad.iad.proxy.amazon.com/packnhold/create*
@@ -70,9 +70,9 @@
             return;
         }
 
-        const target = document.getElementById('scannableIdsInput');
+        const target = document.getElementById('scannableIds');
         if (!target) {
-            status.textContent = 'Could not find the page field: scannableIdsInput.';
+            status.textContent = 'Could not find the page field: scannableIds.';
             return;
         }
 
