@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Hold and Bind
 // @namespace    HOU3
-// @version      1.0.3
+// @version      1.0.4
 // @description  Enter warehouse and scannable IDs for Pack & Hold
 // @author       Pedro Sanchez (pefsanch)
 // @match        https://frost-prod-jlb-iad.iad.proxy.amazon.com/packnhold/create*
@@ -82,8 +82,19 @@
         } else {
             target.value = scannableId;
         }
+        target.focus();
         target.dispatchEvent(new Event('input', { bubbles: true }));
         target.dispatchEvent(new Event('change', { bubbles: true }));
+        for (const type of ['keydown', 'keypress', 'keyup']) {
+            target.dispatchEvent(new KeyboardEvent(type, {
+                key: 'Enter',
+                code: 'Enter',
+                keyCode: 13,
+                which: 13,
+                bubbles: true,
+                cancelable: true
+            }));
+        }
         status.textContent = 'Scannable ID sent.';
     });
 
