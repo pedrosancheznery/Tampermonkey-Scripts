@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Hold and Bind
-// @namespace    http://tampermonkey.net/
+// @namespace    HOU3
 // @version      1.0.2
 // @description  Enter warehouse and scannable IDs for Pack & Hold
 // @author       Pedro Sanchez (pefsanch)
