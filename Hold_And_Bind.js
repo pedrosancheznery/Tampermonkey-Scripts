@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Hold and Bind
 // @namespace    HOU3
-// @version      1.0.5
+// @version      1.0.6
 // @description  Enter warehouse and scannable IDs for Pack & Hold
 // @author       Pedro Sanchez (pefsanch)
 // @match        https://frost-prod-jlb-iad.iad.proxy.amazon.com/packnhold/create*
@@ -97,6 +97,8 @@
             status.textContent = 'Could not submit the Pack & Hold form.';
             return;
         }
+
+        scannableIdInput.value = '';
         status.textContent = 'Scannable ID submitted.';
     });
 
