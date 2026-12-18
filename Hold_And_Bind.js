@@ -1,16 +1,11 @@
 // ==UserScript==
 // @name         Hold and Bind
 // @namespace    http://tampermonkey.net/
-// @version      1.0.1
-// @description  Execute Pack&Hold and, if it fails, attempt to bind
+// @version      1.0.2
+// @description  Enter warehouse and scannable IDs for Pack & Hold
 // @author       Pedro Sanchez (pefsanch)
 // @match        https://frost-prod-jlb-iad.iad.proxy.amazon.com/packnhold/create*
 // @match        https://frost-prod.na.aftx.amazonoperations.app/packnhold/create*
-// @grant        GM_getValue
-// @grant        GM_setValue
-// @grant        GM_listValues
-// @grant        GM_deleteValue
-// @grant        GM_addStyle
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=amazon.com
 // @run-at       document-end
 // ==/UserScript==
@@ -18,157 +13,79 @@
 (function() {
     'use strict';
 
-        // Add CSS for the new table
-    GM_addStyle(`
-#sumDisplay {
-    bottom: 85px;
-}
-#sumDetail {
-    bottom: 130px;
-}
-    `)
+    const panel = document.createElement('form');
+    panel.id = 'hold-and-bind-id-form';
+    panel.style.cssText = [
+        'position:fixed',
+        'top:50px',
+        'right:10px',
+        'z-index:999999',
+        'display:flex',
+        'flex-direction:column',
+        'gap:8px',
+        'width:220px',
+        'padding:12px',
+        'background:#f9f9f9',
+        'border:1px solid #ccc',
+        'border-radius:4px',
+        'box-shadow:0 2px 8px rgba(0,0,0,.2)',
+        'font:14px sans-serif'
+    ].join(';');
 
-    const regex = /quantity of (\d+) for bins (tscage\d+|ts[A-Za-z0-9]+) for Destination (\w+)/;
-    const errorMessageSelector = '#errorMessage';
-    const storageKey = 'totalNumberOfBins';
-    const successMessageSelector = '#successMessage';
-    const displayElementId = 'sumDisplay';
-    const displayDetails = 'sumDetail';
-    let aggregatedData = {};
-    let errorProcessed = false; // Flag to track if error has been processed
+    function addTextField(id, labelText) {
+        const label = document.createElement('label');
+        label.textContent = labelText;
+        label.style.cssText = 'display:flex;flex-direction:column;gap:4px';
 
-    function showTotalSum() {
-        let currentTotal = GM_getValue(storageKey, 0);
-        console.log(`Current Total for Bins: ${currentTotal}`);
-
-        let displayElement = document.getElementById(displayElementId) || createDisplayElement(displayElementId);
-        displayElement.textContent = `Total Bins Submitted: ${currentTotal}`;
+        const input = document.createElement('input');
+        input.id = id;
+        input.type = 'text';
+        input.autocomplete = 'off';
+        input.style.cssText = 'box-sizing:border-box;width:100%;padding:6px';
+        label.appendChild(input);
+        panel.appendChild(label);
+        return input;
     }
 
-    function createDisplayElement(id) {
-        const displayElement = document.createElement('div');
-        displayElement.id = id;
-        displayElement.style.position = 'fixed';
-        //displayElement.style.bottom = '30px';
-        displayElement.style.right = '10px';
-        displayElement.style.background = '#f9f9f9';
-        displayElement.style.padding = '10px';
-        displayElement.style.border = '1px solid #ccc';
-        displayElement.style.zIndex = '9999';
-        document.body.appendChild(displayElement);
-        return displayElement;
-    }
+    addTextField('hold-and-bind-warehouse-id', 'Warehouse ID');
+    const scannableIdInput = addTextField('hold-and-bind-scannable-id', 'Scannable ID');
 
-    function showDetail() {
-        let displayElement = document.getElementById(displayDetails) || createDisplayElement(displayDetails);
+    const submitButton = document.createElement('button');
+    submitButton.type = 'submit';
+    submitButton.textContent = 'Done';
+    submitButton.style.cssText = 'padding:7px;cursor:pointer';
+    panel.appendChild(submitButton);
 
-        displayElement.innerHTML = `<table>
-            <tr><td>Liquidation -> </td><td>${aggregatedData.LIQUIDATE || 0}</td></tr>
-            <tr><td>Donation -> </td><td>${aggregatedData.DONATECOGS || 0}</td></tr>
-            <tr><td>Removal -> </td><td>${aggregatedData.REMOVELIQ || 0}</td></tr>
-            <tr><td>Other -> </td><td>${aggregatedData['Other'] || 0}</td></tr>
-        </table>`;
-    }
+    const status = document.createElement('div');
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    panel.appendChild(status);
 
-    function handleSuccessMessage(message) {
-        const match = message.match(regex);
-        if (match) {
-            const numberToAdd = parseInt(match[1], 10);
-            const destinationPortion = match[3];
-            if (!isNaN(numberToAdd)) {
-                errorProcessed = false; // Reset error processed flag on new success message
-                updateData(destinationPortion, numberToAdd);
-            }
+    panel.addEventListener('submit', event => {
+        event.preventDefault();
+        const scannableId = scannableIdInput.value.trim();
+        if (!scannableId) {
+            status.textContent = 'Enter a Scannable ID.';
+            scannableIdInput.focus();
+            return;
+        }
+
+        const target = document.getElementById('scannableIdsInput');
+        if (!target) {
+            status.textContent = 'Could not find the page field: scannableIdsInput.';
+            return;
+        }
+
+        const valueSetter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), 'value')?.set;
+        if (valueSetter) {
+            valueSetter.call(target, scannableId);
         } else {
-            console.info(`No match from '${message}'`);
+            target.value = scannableId;
         }
-    }
+        target.dispatchEvent(new Event('input', { bubbles: true }));
+        target.dispatchEvent(new Event('change', { bubbles: true }));
+        status.textContent = 'Scannable ID sent.';
+    });
 
-    function handleErrorMessage() {
-        const errorMessageElement = document.querySelector(errorMessageSelector);
-        if (errorMessageElement && errorMessageElement.offsetWidth > 0 && errorMessageElement.offsetHeight > 0) {
-            // Check if the error message is visible
-            if (!errorProcessed) {
-                const numberToAdd = 1; // Increment by 1 for each error detected
-                updateData('Other', numberToAdd); // Update the 'Other' category
-                errorProcessed = true; // Mark error as processed
-            }
-        }
-    }
-
-    function updateData(destinationPortion, numberToAdd) {
-        let currentTotal = GM_getValue(storageKey, 0);
-        currentTotal += numberToAdd;
-        GM_setValue(storageKey, currentTotal);
-
-        if (aggregatedData[destinationPortion]) {
-            aggregatedData[destinationPortion] += numberToAdd;
-        } else {
-            aggregatedData[destinationPortion] = numberToAdd;
-        }
-        showTotalSum(); // Update the on-screen display
-        showDetail(); // Update the detail display
-    }
-
-    function setupObserver() {
-        const successNode = document.querySelector(successMessageSelector);
-        if (successNode) {
-            const observer = new MutationObserver(mutations => {
-                mutations.forEach(mutation => {
-                    if (mutation.type === 'characterData' || mutation.type === 'childList') {
-                        handleSuccessMessage(successNode.textContent);
-                    }
-                });
-            });
-
-            const config = {
-                childList: true,
-                subtree: true,
-                characterData: true
-            };
-            observer.observe(successNode, config);
-            console.log(`Observing changes to element: ${successMessageSelector}`);
-        }
-
-        // Regularly check for the error message visibility
-        setInterval(handleErrorMessage, 1000);
-    }
-
-    function addButton() {
-        const button = document.createElement('button');
-        button.innerHTML = 'Erase GM Data';
-        button.id = 'erase-gm-data-button';
-
-        button.style.position = 'fixed';
-        button.style.top = '50px';
-        button.style.right = '10px';
-        button.style.zIndex = '999999';
-        button.style.padding = '5px 10px';
-        button.style.background = '#f44336';
-        button.style.color = 'white';
-        button.style.border = 'none';
-        button.style.borderRadius = '4px';
-        button.style.cursor = 'pointer';
-
-        document.body.appendChild(button);
-        button.addEventListener('click', eraseData);
-    }
-
-    function eraseData() {
-        if (confirm('Are you sure you want to erase all script data? This cannot be undone.')) {
-            GM_deleteValue(storageKey);
-            GM_listValues(names => {
-                names.forEach(name => {
-                    GM_deleteValue(name);
-                });
-                alert('All script data has been erased.');
-            });
-            showTotalSum();
-        }
-    }
-
-    showTotalSum();
-    window.addEventListener('load', addButton);
-    setTimeout(setupObserver, 500);
-
+    document.body.appendChild(panel);
 })();
