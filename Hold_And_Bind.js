@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Hold and Bind
 // @namespace    HOU3
-// @version      1.0.8
+// @version      1.0.9
 // @description  Enter warehouse and scannable IDs for Pack & Hold
 // @author       Pedro Sanchez (pefsanch)
 // @match        https://frost-prod-jlb-iad.iad.proxy.amazon.com/packnhold/create*
@@ -9,6 +9,8 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
+// @grant        GM_xmlhttpRequest
+// @connect      tx-b-hierarchy-iad.iad.proxy.amazon.com
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=amazon.com
 // @run-at       document-end
 // ==/UserScript==
@@ -19,6 +21,9 @@
     const tableStorageKey = 'holdAndBindToteRows';
     const pendingStorageKey = 'holdAndBindPendingSubmission';
     const emptyToteMessage = 'Could not submit PnH request because : Null / Empty list of Items for Container Id';
+    const hierarchyApiUrl = 'https://tx-b-hierarchy-iad.iad.proxy.amazon.com';
+    const sourceWarehouseId = 'HOU3';
+    let activeBindRowId = null;
     const panel = document.createElement('form');
     panel.id = 'hold-and-bind-id-form';
     panel.style.cssText = [
@@ -55,7 +60,7 @@
         return input;
     }
 
-    const warehouseIdInput = addTextField('hold-and-bind-warehouse-id', 'Warehouse ID');
+    const warehouseIdInput = addTextField('hold-and-bind-warehouse-id', 'Destination Warehouse ID');
     const scannableIdInput = addTextField('hold-and-bind-scannable-id', 'Scannable ID');
 
     const submitButton = document.createElement('button');
@@ -77,7 +82,7 @@
     table.style.cssText = 'width:100%;border-collapse:collapse;font-size:12px';
     const header = document.createElement('thead');
     const headerRow = document.createElement('tr');
-    ['Tote ID', 'Warehouse ID', 'Bind Status'].forEach(text => {
+    ['Tote ID', 'Destination Warehouse ID', 'Bind Status'].forEach(text => {
         const cell = document.createElement('th');
         cell.textContent = text;
         cell.style.cssText = 'padding:4px;border:1px solid #ccc;text-align:left';
@@ -96,9 +101,9 @@
 
     function renderRows() {
         tableBody.replaceChildren();
-        readRows().forEach(({ toteId, warehouseId, bindStatus }) => {
+        readRows().forEach(({ toteId, destinationWarehouseId, warehouseId, bindStatus }) => {
             const row = document.createElement('tr');
-            [toteId, warehouseId || '—', bindStatus || 'Not attempted'].forEach(text => {
+            [toteId, destinationWarehouseId || warehouseId || '—', bindStatus || 'Not attempted'].forEach(text => {
                 const cell = document.createElement('td');
                 cell.textContent = text;
                 cell.style.cssText = 'padding:4px;border:1px solid #ccc;overflow-wrap:anywhere';
@@ -112,9 +117,95 @@
         return document.getElementById(id)?.textContent.trim() || '';
     }
 
-    function resolvePendingSubmission() {
+    function updateRowStatus(rowId, bindStatus) {
+        const rows = readRows();
+        const row = rows.find(item => item.id === rowId);
+        if (row) {
+            row.bindStatus = bindStatus;
+            GM_setValue(tableStorageKey, rows);
+            renderRows();
+        }
+    }
+
+    function postJson(endpoint, payload) {
+        return new Promise((resolve, reject) => {
+            GM_xmlhttpRequest({
+                method: 'POST',
+                url: `${hierarchyApiUrl}/${endpoint}`,
+                headers: { 'Content-Type': 'application/json' },
+                data: JSON.stringify(payload),
+                timeout: 20000,
+                onload: response => {
+                    if (response.status < 200 || response.status >= 300) {
+                        reject(new Error(`${endpoint} returned HTTP ${response.status}.`));
+                        return;
+                    }
+                    try {
+                        resolve(JSON.parse(response.responseText));
+                    } catch {
+                        reject(new Error(`${endpoint} returned invalid JSON.`));
+                    }
+                },
+                onerror: () => reject(new Error(`${endpoint} network request failed.`)),
+                ontimeout: () => reject(new Error(`${endpoint} timed out.`))
+            });
+        });
+    }
+
+    function readEmployeeLogin() {
+        const userLink = document.querySelector(
+            '.nav.navbar-right a[href*="phonetool.amazon.com/users/"]'
+        );
+        const employeeLogin = userLink?.querySelector('b')?.textContent.trim();
+        if (!employeeLogin || !/^[A-Za-z0-9._-]+$/.test(employeeLogin)) {
+            throw new Error('Could not read the employee login from the page header.');
+        }
+        return employeeLogin;
+    }
+
+    async function runBindFlow(scannableId, destinationWarehouseId) {
+        if (!destinationWarehouseId) {
+            throw new Error('Enter a Destination Warehouse ID before submitting Pack & Hold.');
+        }
+
+        const container = await postJson('validateContainer', {
+            scannableId,
+            warehouseId: sourceWarehouseId
+        });
+        if (
+            !container ||
+            String(container.scannableId || '') !== scannableId ||
+            String(container.warehouseId || '') !== sourceWarehouseId ||
+            container.containerId == null
+        ) {
+            throw new Error('Container validation did not match the submitted tote and warehouse.');
+        }
+
+        await postJson('getTransshipmentBindingSummary', {
+            scannableId,
+            warehouseId: sourceWarehouseId
+        });
+
+        return postJson('forceBind', {
+            destinationWarehouseId,
+            employeeLogin: readEmployeeLogin(),
+            scannableId,
+            sourceWarehouseId
+        });
+    }
+
+    async function resolvePendingSubmission() {
         const pending = GM_getValue(pendingStorageKey, null);
         if (!pending) return;
+
+        if (pending.bindStarted) {
+            if (activeBindRowId === pending.rowId) return;
+            const unknownStatus = 'Bind outcome unknown; verify before retrying';
+            updateRowStatus(pending.rowId, unknownStatus);
+            GM_deleteValue(pendingStorageKey);
+            status.textContent = unknownStatus;
+            return;
+        }
 
         const errorMessage = readMessage('errorMessage');
         const successMessage = readMessage('successMessage');
@@ -122,26 +213,54 @@
         const newSuccess = successMessage && successMessage !== pending.baselineSuccess;
         if (!newError && !newSuccess) return;
 
-        let bindStatus;
         if (newError && errorMessage.includes(emptyToteMessage)) {
-            bindStatus = 'Skipped — empty tote';
-        } else if (newError) {
-            bindStatus = 'Pack & Hold failed';
-        } else {
-            bindStatus = 'Ready to bind';
+            const bindStatus = 'Skipped — empty tote';
+            updateRowStatus(pending.rowId, bindStatus);
+            GM_deleteValue(pendingStorageKey);
+            status.textContent = 'Empty tote detected; binding skipped.';
+            return;
         }
 
-        const rows = readRows();
-        const row = rows.find(item => item.id === pending.rowId);
-        if (row) {
-            row.bindStatus = bindStatus;
-            GM_setValue(tableStorageKey, rows);
-            renderRows();
+        if (newError) {
+            pending.bindStarted = true;
+            GM_setValue(pendingStorageKey, pending);
+            activeBindRowId = pending.rowId;
+            updateRowStatus(pending.rowId, 'Pack & Hold failed; binding in progress');
+            status.textContent = 'Pack & Hold failed; starting bind requests…';
+
+            const row = readRows().find(item => item.id === pending.rowId);
+            let bindStatus;
+            try {
+                const result = await runBindFlow(
+                    pending.scannableId || row?.toteId,
+                    pending.destinationWarehouseId ||
+                        pending.warehouseId ||
+                        row?.destinationWarehouseId ||
+                        row?.warehouseId ||
+                        ''
+                );
+                const requestId = result?.internalRequestId || result?.transferRequestId;
+                bindStatus = requestId
+                    ? `Bind request sent (${requestId})`
+                    : 'Bind request sent';
+            } catch (error) {
+                bindStatus = `Bind failed: ${error instanceof Error ? error.message : String(error)}`;
+            } finally {
+                activeBindRowId = null;
+            }
+
+            const currentPending = GM_getValue(pendingStorageKey, null);
+            if (!currentPending || currentPending.rowId !== pending.rowId) return;
+            updateRowStatus(pending.rowId, bindStatus);
+            GM_deleteValue(pendingStorageKey);
+            status.textContent = bindStatus;
+            return;
         }
+
+        const bindStatus = 'Ready to bind';
+        updateRowStatus(pending.rowId, bindStatus);
         GM_deleteValue(pendingStorageKey);
-        status.textContent = bindStatus === 'Skipped — empty tote'
-            ? 'Empty tote detected; binding skipped.'
-            : bindStatus;
+        status.textContent = bindStatus;
     }
 
     const clearButton = document.createElement('button');
@@ -189,12 +308,14 @@
         rows.push({
             id: rowId,
             toteId: scannableId,
-            warehouseId: warehouseIdInput.value.trim(),
+            destinationWarehouseId: warehouseIdInput.value.trim(),
             bindStatus: 'Waiting for Pack & Hold result'
         });
         GM_setValue(tableStorageKey, rows);
         GM_setValue(pendingStorageKey, {
             rowId,
+            scannableId,
+            destinationWarehouseId: warehouseIdInput.value.trim(),
             baselineError: readMessage('errorMessage'),
             baselineSuccess: readMessage('successMessage')
         });
