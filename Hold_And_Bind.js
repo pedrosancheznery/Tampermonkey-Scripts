@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Hold and Bind
 // @namespace    HOU3
-// @version      1.0.9
+// @version      1.0.10
 // @description  Enter warehouse and scannable IDs for Pack & Hold
 // @author       Pedro Sanchez (pefsanch)
 // @downloadURL   https://github.com/pedrosancheznery/Tampermonkey-Scripts/raw/refs/heads/main/Hold_And_Bind.js
@@ -75,6 +75,25 @@
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
     panel.appendChild(status);
+
+    const bindingSummaryHeading = document.createElement('strong');
+    bindingSummaryHeading.textContent = 'Binding Summary Response';
+    panel.appendChild(bindingSummaryHeading);
+
+    const bindingSummaryOutput = document.createElement('pre');
+    bindingSummaryOutput.style.cssText = [
+        'margin:0',
+        'padding:6px',
+        'max-height:180px',
+        'overflow:auto',
+        'white-space:pre-wrap',
+        'overflow-wrap:anywhere',
+        'background:#fff',
+        'border:1px solid #ccc',
+        'font:11px monospace'
+    ].join(';');
+    bindingSummaryOutput.textContent = 'No response yet.';
+    panel.appendChild(bindingSummaryOutput);
 
     const tableHeading = document.createElement('strong');
     tableHeading.textContent = 'Tote History';
@@ -183,10 +202,12 @@
             throw new Error('Container validation did not match the submitted tote and warehouse.');
         }
 
-        await postJson('getTransshipmentBindingSummary', {
+        const bindingSummary = await postJson('getTransshipmentBindingSummary', {
             scannableId,
             warehouseId: sourceWarehouseId
         });
+        bindingSummaryOutput.textContent = JSON.stringify(bindingSummary, null, 2);
+        status.textContent = 'Binding summary received; sending bind request…';
 
         return postJson('forceBind', {
             destinationWarehouseId,
@@ -272,6 +293,7 @@
     clearButton.addEventListener('click', () => {
         GM_setValue(tableStorageKey, []);
         GM_deleteValue(pendingStorageKey);
+        bindingSummaryOutput.textContent = 'No response yet.';
         renderRows();
         status.textContent = 'Tote history cleared.';
     });
