@@ -4,6 +4,8 @@
 // @version      1.0.9
 // @description  Enter warehouse and scannable IDs for Pack & Hold
 // @author       Pedro Sanchez (pefsanch)
+// @downloadURL   https://github.com/pedrosancheznery/Tampermonkey-Scripts/raw/refs/heads/main/Hold_And_Bind.js
+// @updateURL     https://github.com/pedrosancheznery/Tampermonkey-Scripts/raw/refs/heads/main/Hold_And_Bind.js
 // @match        https://frost-prod-jlb-iad.iad.proxy.amazon.com/packnhold/create*
 // @match        https://frost-prod.na.aftx.amazonoperations.app/packnhold/create*
 // @grant        GM_getValue
